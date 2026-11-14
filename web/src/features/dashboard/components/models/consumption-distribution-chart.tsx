@@ -187,14 +187,6 @@ export function ConsumptionDistributionChart(
         </div>
       </div>
 
-      {metric === 'tokens' && (
-        <p className='text-muted-foreground px-3 pt-3 text-xs sm:px-5'>
-          {t(
-            'Token usage sums logged input and output tokens (token_used). OpenAI-style input includes cache tokens; Claude-style cache reads and writes are recorded separately and excluded. Logs may use local estimates when upstream usage is unavailable. Missing usage counts as zero; no conversion from cost or quota.'
-          )}
-        </p>
-      )}
-
       <div className='h-[300px] p-1.5 sm:h-96 sm:p-2'>
         {themeReady && spec && (
           <VChart

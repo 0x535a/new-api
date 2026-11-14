@@ -92,7 +92,7 @@ export function processChartData(
         axes: [
           {
             orient: 'left',
-            title: { visible: true, text: tt('Actual token usage') },
+            title: { visible: false },
             label: {
               formatMethod: (value: string) =>
                 formatNumber(Number(value), locale),

@@ -201,7 +201,7 @@ describe('consumption distribution metric', () => {
       ])
       expect(tooltip[0]).toEqual({ key: 'Total:', value: '1,310' })
       expect(spec.axes[0].label.formatMethod('1300')).toBe('1,300')
-      expect(spec.axes[0].title.text).toBe('Actual token usage')
+      expect(spec.axes[0].title.visible).toBe(false)
     }
   )
 

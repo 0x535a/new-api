@@ -77,7 +77,7 @@ beforeEach(async () => {
   await i18next.changeLanguage('en')
 })
 
-test('switching metrics updates the chart, total, explanation and pressed state, and survives remount', async () => {
+test('switching metrics updates the chart, total and pressed state, and survives remount', async () => {
   const user = userEvent.setup()
   const view = render(<ConsumptionDistributionChart data={data} />)
   expect(screen.getByRole('button', { name: 'Amount' })).toHaveAttribute(
@@ -90,7 +90,9 @@ test('switching metrics updates the chart, total, explanation and pressed state,
     screen.getByRole('button', { name: 'Actual token usage' })
   ).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByText(/Total:.*1,310/)).toBeInTheDocument()
-  expect(screen.getByText(/Token usage sums logged input/)).toBeVisible()
+  expect(
+    screen.queryByText(/Token usage sums logged input/)
+  ).not.toBeInTheDocument()
   await waitFor(() =>
     expect(screen.getByTestId('chart')).toHaveTextContent('"Usage":1310')
   )
@@ -134,7 +136,7 @@ test('loading and empty token data display zero rather than quota', async () => 
   )
 })
 
-test('switching among all seven languages translates controls and explanation and reformats tokens', async () => {
+test('switching among all seven languages translates controls and reformats tokens', async () => {
   useDashboardPreferencesStore.getState().setConsumptionMetric('tokens')
   render(<ConsumptionDistributionChart data={data} />)
   for (const [language, resource] of Object.entries({
@@ -152,12 +154,6 @@ test('switching among all seven languages translates controls and explanation an
         name: resource.translation['Actual token usage'],
       })
     ).toHaveAttribute('aria-pressed', 'true')
-    const explanation = Object.entries(resource.translation).find(([key]) =>
-      key.startsWith('Token usage sums logged input')
-    )?.[1]
-    expect(explanation).toBeTruthy()
-    if (!explanation) throw new Error('Missing usage explanation translation')
-    expect(screen.getByText(explanation)).toBeVisible()
     expect(
       screen.getByText(
         (_, element) =>

@@ -106,6 +106,7 @@ func TestUpstreamFaultIsolationAndRetrySafety(t *testing.T) {
 	_, err := selectUpstreamTest(first, "test-model")
 	require.NoError(t, err)
 	missing := types.NewErrorWithStatusCode(errors.New("model not found"), types.ErrorCodeBadResponseStatusCode, 404)
+	MarkUpstreamAttemptStarted(first)
 	FinishUpstreamAttempt(first, missing, false)
 	assert.Equal(t, "model_unavailable", upstreamStateTest(t, UpstreamSourceScope(1, "test-model")).Paused)
 	assert.Empty(t, upstreamStateTest(t, "account:a").Paused)
@@ -116,6 +117,7 @@ func TestUpstreamFaultIsolationAndRetrySafety(t *testing.T) {
 	rate := types.NewErrorWithStatusCode(errors.New("too many requests"), types.ErrorCodeBadResponseStatusCode, 429)
 	other.Set(UpstreamRetryAfterKey, "90")
 	before := time.Now().Unix()
+	MarkUpstreamAttemptStarted(other)
 	FinishUpstreamAttempt(other, rate, false)
 	state := upstreamStateTest(t, "account:a")
 	assert.GreaterOrEqual(t, state.CooldownUntil, before+90)
@@ -161,6 +163,7 @@ func TestUpstreamRecoveryPreservesManualDisableAndKillSwitch(t *testing.T) {
 	_, err := selectUpstreamTest(c, "test-model")
 	require.NoError(t, err)
 	invalid := types.NewErrorWithStatusCode(errors.New("invalid_api_key"), types.ErrorCodeBadResponseStatusCode, 401)
+	MarkUpstreamAttemptStarted(c)
 	FinishUpstreamAttempt(c, invalid, false)
 	assert.Equal(t, "invalid_credentials", upstreamStateTest(t, "account:a").Paused)
 	// Pausing one credential also protects sibling channels, but not account B.
@@ -220,4 +223,28 @@ func TestUpstreamAliasesCannotBypassModelCapacity(t *testing.T) {
 	ch, err = selectUpstreamTest(ctx("alias-model"), "alias-model")
 	require.NoError(t, err)
 	assert.Equal(t, 1, ch.Id)
+}
+
+func TestUpstreamLocalRejectionReleasesCapacityWithoutFaultingSource(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			_, ctx := upstreamFixture(t)
+			c := ctx("test-model")
+			channel, err := selectUpstreamTest(c, "test-model")
+			require.NoError(t, err)
+			localErr := types.NewErrorWithStatusCode(errors.New("request plugin stopped the request"), types.ErrorCodeBadResponse, status, types.ErrOptionWithSkipRetry())
+			FinishUpstreamAttempt(c, localErr, false)
+			for _, scope := range []string{"account:a", UpstreamSourceScope(channel.Id, "test-model")} {
+				state := upstreamStateTest(t, scope)
+				assert.Empty(t, state.Leases)
+				assert.Empty(t, state.Events)
+				assert.Equal(t, UpstreamUsage{}, state.Usage)
+				assert.Equal(t, UpstreamUsage{}, state.Lifetime)
+				assert.Zero(t, state.Errors)
+				assert.Zero(t, state.Failures)
+				assert.Zero(t, state.CooldownUntil)
+				assert.Empty(t, state.Paused)
+			}
+		})
+	}
 }

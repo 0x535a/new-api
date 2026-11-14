@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 import { createSectionRegistry } from '../utils/section-registry'
 import { ChannelHealthSection } from './channel-health-section'
 import type { RequestPolicySettings } from './defaults'
-import { RequestChecksSection } from './request-checks-section'
 import { RoutingPolicySection } from './routing-section'
 import { UpstreamRoutingSection } from './upstream'
 
@@ -28,19 +27,6 @@ const POLICY_SECTIONS = [
     id: 'upstream',
     titleKey: 'Upstream load balancing',
     build: () => <UpstreamRoutingSection />,
-  },
-  {
-    id: 'filtering',
-    titleKey: 'Request checks',
-    build: (settings: RequestPolicySettings) => (
-      <RequestChecksSection
-        defaultValues={{
-          CheckSensitiveEnabled: settings.CheckSensitiveEnabled,
-          CheckSensitiveOnPromptEnabled: settings.CheckSensitiveOnPromptEnabled,
-          SensitiveWords: settings.SensitiveWords,
-        }}
-      />
-    ),
   },
   {
     id: 'routing',

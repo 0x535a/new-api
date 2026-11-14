@@ -530,6 +530,11 @@ func FinishUpstreamAttempt(c *gin.Context, apiErr *types.NewAPIError, success bo
 	p.Current = nil
 	at.Once.Do(func() { close(at.Stop) })
 	now := time.Now()
+	// Request plugins and local validation can stop an attempt before any
+	// upstream I/O. Their errors must not consume capacity or fault the source.
+	if !success && !at.Sent {
+		apiErr = nil
+	}
 	if !success && apiErr == nil && at.Sent && c.Request.Context().Err() == nil {
 		apiErr = types.NewErrorWithStatusCode(errors.New(i18n.T(c, i18n.MsgUpstreamRoutingStreamIncomplete)), types.ErrorCodeBadResponse, 502)
 	}

@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { describe, expect, test } from 'vitest'
 
 import type { QuotaDataItem } from '@/features/dashboard/types'
+import { toIntlLocale } from '@/i18n/languages'
 import type { TimeGranularity } from '@/lib/time'
 
 import { processChartData, processUserChartData } from '../charts'
@@ -153,4 +154,144 @@ describe.each(cases)('dashboard $granularity chart chronology', (scenario) => {
       ).toEqual([0, 0, 0, 0, 0, 0, 8])
     }
   })
+})
+
+describe('consumption distribution metric', () => {
+  const timestamp = new Date('2026-11-14T12:00:00').getTime() / 1000
+  const data: QuotaDataItem[] = [
+    {
+      created_at: timestamp,
+      model_name: 'a',
+      quota: 500000,
+      token_used: 1234,
+      cache_read_tokens: 100,
+      cache_creation_tokens: 200,
+    },
+    { created_at: timestamp, model_name: 'a', quota: 500000, token_used: 66 },
+    { created_at: timestamp, model_name: 'b', quota: 1000000, token_used: 7 },
+    { created_at: timestamp, model_name: 'missing', quota: 9000000 },
+    { created_at: timestamp, model_name: 'free', quota: 0, token_used: 3 },
+  ]
+
+  test.each(['spec_line', 'spec_area'] as const)(
+    '%s uses token_used for values, tooltip and total without adding cache or using quota',
+    (key) => {
+      const result = processChartData(
+        data,
+        'day',
+        undefined,
+        undefined,
+        'tokens',
+        'en'
+      )
+      const spec = result[key]
+      const rows: Array<{ Model: string; Usage: number; TimeSum: number }> =
+        spec.data[0].values.filter((row: { Usage: number }) => row.Usage > 0)
+      expect(rows.find((row) => row.Model === 'a')?.Usage).toBe(1300)
+      expect(rows.find((row) => row.Model === 'free')?.Usage).toBe(3)
+      expect(rows.every((row) => row.TimeSum === 1310)).toBe(true)
+      expect(result.totalQuotaDisplay).toBe('1,310')
+      const datum = spec.data[0].values.find(
+        (row: { Model: string; Usage: number }) =>
+          row.Model === 'a' && row.Usage > 0
+      )
+      expect(spec.tooltip.mark.content[0].value(datum)).toBe('1,300')
+      const tooltip = spec.tooltip.dimension.updateContent([
+        { key: 'a', value: 1300, datum },
+      ])
+      expect(tooltip[0]).toEqual({ key: 'Total:', value: '1,310' })
+      expect(spec.axes[0].label.formatMethod('1300')).toBe('1,300')
+      expect(spec.axes[0].title.text).toBe('Actual token usage')
+    }
+  )
+
+  test('amount mode keeps legacy conversion and tooltip precision', () => {
+    const result = processChartData(data)
+    const spec = result.spec_line
+    const datum = spec.data[0].values.find(
+      (row: { Model: string; Usage: number }) =>
+        row.Model === 'a' && row.Usage > 0
+    )
+    expect(datum.Usage).toBe(2)
+    expect(spec.tooltip.mark.content[0].value(datum)).toBe('$2.0000')
+    expect(result.totalQuotaDisplay).toBe('$22.00')
+    expect(spec.axes).toBeUndefined()
+  })
+
+  test('ranks area models and collapses tooltip overflow by tokens instead of amount', () => {
+    const many = Array.from({ length: 17 }, (_, i) => ({
+      created_at: timestamp,
+      model_name: `model-${i}`,
+      quota: (17 - i) * 500000,
+      token_used: i + 1,
+    }))
+    const result = processChartData(
+      many,
+      'day',
+      undefined,
+      undefined,
+      'tokens',
+      'en'
+    )
+    const area: Array<{ Model: string; Usage: number }> =
+      result.spec_area.data[0].values.filter(
+        (row: { Usage: number }) => row.Usage > 0
+      )
+    expect(area.find((row) => row.Model === 'Other')?.Usage).toBe(3)
+    expect(area.some((row) => row.Model === 'model-16')).toBe(true)
+    expect(area.some((row) => row.Model === 'model-0')).toBe(false)
+    const bar = result.spec_line
+    const items = bar.data[0].values
+      .filter((row: { Usage: number }) => row.Usage > 0)
+      .map((row: { Model: string; rawValue: number }) => ({
+        key: row.Model,
+        value: row.rawValue,
+        datum: row,
+      }))
+    const tooltip = bar.tooltip.dimension.updateContent(items)
+    expect(tooltip[0].value).toBe('153')
+    expect(tooltip.at(-1)).toMatchObject({ key: 'Other', value: '3' })
+  })
+
+  test.each([
+    { rows: [] },
+    { rows: [{ created_at: timestamp, quota: 9000000 }] },
+    { rows: [{ created_at: timestamp, quota: 9000000, token_used: 0 }] },
+  ])(
+    'empty or missing usage remains zero without a monetary fallback',
+    ({ rows }) => {
+      const result = processChartData(
+        rows,
+        'day',
+        undefined,
+        undefined,
+        'tokens',
+        'en'
+      )
+      expect(result.totalQuotaDisplay).toBe('0')
+      expect(
+        result.spec_line.data[0].values.every(
+          (row: { Usage: number }) => row.Usage === 0
+        )
+      ).toBe(true)
+    }
+  )
+
+  test.each(['zhCN', 'zhTW', 'en', 'fr', 'ja', 'ru', 'vi', 'invalid_locale'])(
+    'formats token numbers safely for %s',
+    (language) => {
+      const locale = toIntlLocale(language)
+      const result = processChartData(
+        data,
+        'day',
+        undefined,
+        undefined,
+        'tokens',
+        locale
+      )
+      expect(result.totalQuotaDisplay).toBe(
+        new Intl.NumberFormat(locale).format(1310)
+      )
+    }
+  )
 })

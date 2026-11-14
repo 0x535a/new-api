@@ -194,6 +194,7 @@ export interface DashboardFilters {
 }
 
 export type ConsumptionDistributionChartType = 'bar' | 'area'
+export type ConsumptionDistributionMetric = 'quota' | 'tokens'
 
 export type ModelAnalyticsChartTab = 'trend' | 'proportion' | 'top'
 

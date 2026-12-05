@@ -47,6 +47,27 @@ func GetGroupEnabledModels(group string) []string {
 	return models
 }
 
+// IsModelConfiguredForGroups checks enabled and disabled channel abilities for
+// the requested model, its routing name, and any channel-specific source aliases.
+func IsModelConfiguredForGroups(groups []string, modelName string, sources ...dto.UpstreamSource) (bool, error) {
+	if len(groups) == 0 {
+		return false, nil
+	}
+	names := []string{modelName}
+	if normalized := ratio_setting.RoutingMatchModelName(modelName); normalized != "" && normalized != modelName {
+		names = append(names, normalized)
+	}
+	models := DB.Where(map[string]any{"model": names})
+	for _, source := range sources {
+		if source.Model != "" && source.Model != modelName {
+			models = models.Or(map[string]any{"model": source.Model, "channel_id": source.ChannelID})
+		}
+	}
+	var ability Ability
+	result := DB.Select("channel_id").Where(map[string]any{"group": groups}).Where(models).Limit(1).Find(&ability)
+	return result.RowsAffected > 0, result.Error
+}
+
 func GetEnabledModels() []string {
 	var models []string
 	// Find distinct models

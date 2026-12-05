@@ -351,6 +351,13 @@ func SelectUpstreamChannel(param *RetryParam, forced *model.Channel) (*model.Cha
 	if p.Attempts >= p.Config.MaxAttempts {
 		return nil, "", true, errors.New(i18n.T(c, i18n.MsgUpstreamRoutingAttemptBudgetExhausted))
 	}
+	groups := []string{param.TokenGroup}
+	if param.TokenGroup == "auto" {
+		groups = GetRequestAutoGroups(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
+		if len(groups) == 0 {
+			return nil, "", true, errors.New(i18n.T(c, i18n.MsgUpstreamRoutingCapacityUnavailable))
+		}
+	}
 	var pool *dto.UpstreamModelPool
 	for i := range p.Config.Models {
 		if p.Config.Models[i].Model == p.Model {
@@ -359,7 +366,7 @@ func SelectUpstreamChannel(param *RetryParam, forced *model.Channel) (*model.Cha
 		}
 	}
 	if pool == nil || !pool.Enabled {
-		return nil, "", true, errors.New(i18n.T(c, i18n.MsgUpstreamRoutingPendingModel))
+		return nil, "", true, upstreamModelUnavailable(param, groups, pool)
 	}
 	pinned := 0
 	if pin, ok, _ := GetChannelConstraints(c).ResolvedPin(); ok {
@@ -369,12 +376,8 @@ func SelectUpstreamChannel(param *RetryParam, forced *model.Channel) (*model.Cha
 		pinned = forced.Id
 	}
 	preferred, hasPreferred := GetPreferredChannelByAffinity(c, p.Model, param.TokenGroup)
-	if hasPreferred && RequestPolicy(c).SessionMode == "strict" {
+	if pinned == 0 && hasPreferred && RequestPolicy(c).SessionMode == "strict" {
 		pinned = preferred
-	}
-	groups := []string{param.TokenGroup}
-	if param.TokenGroup == "auto" {
-		groups = GetRequestAutoGroups(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
 	}
 	var candidates []upstreamCandidate
 	for _, src := range pool.Sources {
@@ -475,7 +478,27 @@ func SelectUpstreamChannel(param *RetryParam, forced *model.Channel) (*model.Cha
 		RequestPolicy(c).AddEvent(PolicyEvent{ChannelID: candidate.channel.Id, Decision: PolicyDecision{Action: "select", Reason: "upstream_capacity_reserved", Source: "upstream_routing"}})
 		return candidate.channel, candidate.group, true, nil
 	}
-	return nil, "", true, errors.New(i18n.T(c, i18n.MsgUpstreamRoutingCapacityUnavailable))
+	return nil, "", true, upstreamModelUnavailable(param, groups, pool)
+}
+
+func upstreamModelUnavailable(param *RetryParam, groups []string, pool *dto.UpstreamModelPool) error {
+	var sources []dto.UpstreamSource
+	if pool != nil {
+		sources = pool.Sources
+	}
+	c := param.Ctx
+	configured, err := model.IsModelConfiguredForGroups(groups, param.ModelName, sources...)
+	if err != nil {
+		return errors.New(i18n.T(c, i18n.MsgUpstreamRoutingStateUnavailable))
+	}
+	if !configured {
+		message := i18n.T(c, i18n.MsgDistributorModelNotFound, map[string]any{"Group": param.TokenGroup, "Model": param.ModelName})
+		return types.NewErrorWithStatusCode(errors.New(message), types.ErrorCodeModelNotFound, http.StatusNotFound, types.ErrOptionWithSkipRetry())
+	}
+	if pool == nil || !pool.Enabled {
+		return errors.New(i18n.T(c, i18n.MsgUpstreamRoutingPendingModel))
+	}
+	return errors.New(i18n.T(c, i18n.MsgUpstreamRoutingCapacityUnavailable))
 }
 
 func upstreamFailure(err *types.NewAPIError) (string, bool) {

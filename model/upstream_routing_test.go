@@ -45,7 +45,7 @@ func TestUpstreamRoutingDatabaseMatrix(t *testing.T) {
 			DB = db
 			t.Cleanup(func() {
 				DB = previous
-				require.NoError(t, db.Migrator().DropTable(&UpstreamRoutingRecord{}, &Channel{}))
+				require.NoError(t, db.Migrator().DropTable(&UpstreamRoutingRecord{}, &Ability{}, &Channel{}))
 				require.NoError(t, sqlDB.Close())
 			})
 			var version string
@@ -56,10 +56,12 @@ func TestUpstreamRoutingDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.Raw(q).Scan(&version).Error)
 			t.Log("database", version)
 			// Start with pre-feature channels, then migrate twice without altering them.
-			require.NoError(t, db.AutoMigrate(&Channel{}))
+			require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}))
 			tag := "Mix"
 			channel := Channel{Id: 1, Name: "existing-account", Type: 1, Key: "test-key", Status: 1, Models: "test-model", Group: "default", Tag: &tag}
 			require.NoError(t, db.Create(&channel).Error)
+			require.NoError(t, db.Create(&Ability{ChannelId: channel.Id, Group: "private", Model: "source-alias"}).Error)
+			require.NoError(t, db.Create(&Ability{ChannelId: channel.Id + 1, Group: "default", Model: "source-alias"}).Error)
 			for range 2 {
 				require.NoError(t, db.AutoMigrate(&UpstreamRoutingRecord{}))
 			}
@@ -70,6 +72,13 @@ func TestUpstreamRoutingDatabaseMatrix(t *testing.T) {
 			var restored Channel
 			require.NoError(t, db.First(&restored, 1).Error)
 			assert.Equal(t, "test-key", restored.Key)
+			alias := dto.UpstreamSource{ChannelID: channel.Id, Model: "source-alias"}
+			configured, err := IsModelConfiguredForGroups([]string{"private"}, "test-model", alias)
+			require.NoError(t, err)
+			assert.True(t, configured)
+			configured, err = IsModelConfiguredForGroups([]string{"default"}, "test-model", alias)
+			require.NoError(t, err)
+			assert.False(t, configured)
 			cfg, err := ReadUpstreamRoutingConfig()
 			require.NoError(t, err)
 			assert.False(t, cfg.Enabled)

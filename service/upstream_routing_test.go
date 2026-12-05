@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -141,20 +142,75 @@ func TestUpstreamBudgetAndPendingModels(t *testing.T) {
 	cfg, ctx := upstreamFixture(t)
 	cfg.Accounts[0].Budget = dto.UpstreamBudget{Amount: 2, Reserve: 1, Unit: "requests", Period: "day", Timezone: "Asia/Singapore"}
 	cfg.Models[0].Sources = cfg.Models[0].Sources[:1]
+	cfg.Models = append(cfg.Models, dto.UpstreamModelPool{
+		Model:   "alias-pool",
+		Sources: []dto.UpstreamSource{{ChannelID: 3, Model: "private-alias", Weight: 1}},
+	})
+	require.NoError(t, model.DB.Create(&model.Ability{ChannelId: 3, Model: "private-alias", Group: "private"}).Error)
+	require.NoError(t, model.DB.Create(&model.Ability{ChannelId: 2, Model: "private-alias", Group: "default"}).Error)
 	_, err := model.SaveUpstreamRoutingConfig(cfg)
 	require.NoError(t, err)
 	c := ctx("test-model")
 	_, err = selectUpstreamTest(c, "test-model")
 	require.NoError(t, err)
 	FinishUpstreamAttempt(c, nil, true)
-	_, err = selectUpstreamTest(ctx("test-model"), "test-model")
-	require.Error(t, err)
-	_, err = selectUpstreamTest(ctx("new-model"), "new-model")
-	require.ErrorContains(t, err, "pending")
+	for _, tc := range []struct {
+		model, group string
+		status       int
+	}{
+		{"test-model", "default", http.StatusServiceUnavailable},
+		{"new-model", "default", http.StatusNotFound},
+		{"alias-pool", "default", http.StatusNotFound},
+		{"alias-pool", "private", http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.model+"/"+tc.group, func(t *testing.T) {
+			c := ctx(tc.model)
+			channel, _, selectErr := SelectChannelForRequest(c, tc.model, &RetryParam{Ctx: c, ModelName: tc.model, TokenGroup: tc.group})
+			assert.Nil(t, channel)
+			require.NotNil(t, selectErr)
+			assert.Equal(t, tc.status, selectErr.StatusCode)
+			if tc.status == http.StatusNotFound {
+				assert.Equal(t, types.ErrorCodeModelNotFound, selectErr.Code)
+			}
+		})
+	}
 	gpt := ctx("gpt-6-sol")
 	_, _, handled, err := SelectUpstreamChannel(&RetryParam{Ctx: gpt, ModelName: "gpt-6-sol"}, nil)
 	require.NoError(t, err)
 	assert.False(t, handled)
+}
+
+func TestUpstreamExplicitChannelTakesPrecedenceOverStrictSession(t *testing.T) {
+	_, ctx := upstreamFixture(t)
+	setting := operation_setting.GetChannelAffinitySetting()
+	previous := *setting
+	t.Cleanup(func() { *setting = previous })
+	rule := operation_setting.ChannelAffinityRule{
+		Name: t.Name(), IncludeRuleName: true, ModelRegex: []string{"^test-model$"},
+		KeySources:  []operation_setting.ChannelAffinityKeySource{{Type: "request_header", Key: "X-Session"}},
+		SessionMode: "strict",
+	}
+	setting.Enabled = true
+	setting.Rules = []operation_setting.ChannelAffinityRule{rule}
+	cacheKey := buildChannelAffinityCacheKeySuffix(rule, "test-model", "default", t.Name())
+	cache := getChannelAffinityCache()
+	require.NoError(t, cache.SetWithTTL(cacheKey, 1, time.Minute))
+	t.Cleanup(func() { _, err := cache.DeleteMany([]string{cacheKey}); assert.NoError(t, err) })
+
+	c := ctx("test-model")
+	c.Request.Header.Set("X-Session", t.Name())
+	GetChannelConstraints(c).AddPin(dto.ChannelPin{ChannelId: 2, Source: dto.PinSourceToken})
+	channel, err := selectUpstreamTest(c, "test-model")
+	require.NoError(t, err)
+	require.NotNil(t, channel)
+	assert.Equal(t, 2, channel.Id)
+
+	blocked := ctx("test-model")
+	blocked.Request.Header.Set("X-Session", t.Name())
+	GetChannelConstraints(blocked).AddPin(dto.ChannelPin{ChannelId: 2, Source: dto.PinSourceToken})
+	channel, err = selectUpstreamTest(blocked, "test-model")
+	require.Error(t, err)
+	assert.Nil(t, channel)
 }
 
 func TestUpstreamRecoveryPreservesManualDisableAndKillSwitch(t *testing.T) {
